@@ -50,6 +50,8 @@ object PhotosUi {
 
     const val TEXT_BACKUP = "백업"
     const val TEXT_BACKUP_DONE = "백업 완료"
+    /** 백업 계정 변경 확인 창의 버튼 */
+    const val TEXT_SWITCH_CONFIRM = "전환"
 }
 
 /** 점검 항목 한 줄 */
@@ -168,7 +170,11 @@ class PhotosAccessibilityService : AccessibilityService() {
             ?: return StepResult(false, "전환할 계정이 등록되지 않음")
 
         if (goal.equals(current, ignoreCase = true)) {
-            return StepResult(true, "이미 $goal 계정 (백업 상태: ${mainBackupText(root)})")
+            // 보는 계정은 이미 맞음 -> 백업 계정만 확인
+            val backup = ensureBackupAccount(goal)
+            if (backup.ok.not()) return StepResult(false, "이미 $goal 계정이지만 ${backup.message}")
+            val state = waitForPhotos(3_000)?.let { mainBackupText(it) } ?: "알 수 없음"
+            return StepResult(true, "이미 $goal 계정, ${backup.message} (백업 상태: $state)")
         }
 
         // 1) 계정 창 열기
@@ -215,8 +221,114 @@ class PhotosAccessibilityService : AccessibilityService() {
         if (now == null || now.equals(goal, ignoreCase = true).not()) {
             return StepResult(false, "전환을 눌렀지만 확인 실패 (현재: ${now ?: "알 수 없음"})")
         }
-        val backup = latest?.let { mainBackupText(it) } ?: "알 수 없음"
-        return StepResult(true, "$current → $goal 전환 완료 (백업 상태: $backup)")
+
+        // 4) 백업 계정도 같은 계정으로 맞춘다 (보는 계정과 백업 계정은 따로 설정됨)
+        val backup = ensureBackupAccount(goal)
+        if (backup.ok.not()) {
+            return StepResult(false, "$goal 로 전환은 됐지만 ${backup.message}")
+        }
+        val state = waitForPhotos(3_000)?.let { mainBackupText(it) } ?: "알 수 없음"
+        return StepResult(true, "$current → $goal 전환 완료, ${backup.message} (백업 상태: $state)")
+    }
+
+    /**
+     * 백업 계정을 [goal] 로 맞춘다.
+     *
+     * 구글포토는 "보고 있는 계정"과 "백업하는 계정"이 따로라서, 계정만 바꾸면
+     * 계정 창에 "다른 계정으로 백업 중"이라고 뜨고 이전 계정으로 계속 백업된다.
+     * 경로: 계정 창 -> 백업 카드 -> 백업 설정 -> 계정 줄 -> 원하는 계정 -> [전환]
+     */
+    private suspend fun ensureBackupAccount(goal: String): StepResult {
+        var root = waitForPhotos(5_000) ?: return StepResult(false, "백업 계정 확인 실패 (화면을 읽지 못함)")
+
+        // 계정 창 열기
+        if (findById(root, PhotosUi.ID_CURRENT_EMAIL).isEmpty()) {
+            val disc = findById(root, PhotosUi.ID_ACCOUNT_DISC).firstOrNull()
+                ?: return StepResult(false, "백업 계정 확인 실패 (프로필 버튼을 찾지 못함)")
+            if (clickNode(disc).not()) return StepResult(false, "백업 계정 확인 실패 (프로필 버튼을 누르지 못함)")
+            delay(3_000)
+            root = waitForPhotos(5_000) ?: return StepResult(false, "백업 계정 확인 실패 (계정 창을 읽지 못함)")
+        }
+
+        // 백업 카드: 제목이 "백업"이면 보는 계정으로 백업 중, "다른 계정으로 백업 중"이면 불일치
+        val card = findById(root, PhotosUi.ID_CARD_TITLE)
+            .firstOrNull { it.text?.toString()?.contains(PhotosUi.TEXT_BACKUP) == true }
+        if (card == null) {
+            backToMain()
+            return StepResult(false, "백업 계정 확인 실패 (계정 창에서 백업 카드를 찾지 못함)")
+        }
+        if (card.text?.toString() == PhotosUi.TEXT_BACKUP) {
+            backToMain()
+            return StepResult(true, "백업 계정 일치")
+        }
+
+        // 백업 설정 화면으로
+        if (clickNode(card).not()) {
+            backToMain()
+            return StepResult(false, "백업 계정 변경 실패 (백업 카드를 누르지 못함)")
+        }
+        delay(4_000)
+        root = waitForPhotos(5_000) ?: return StepResult(false, "백업 계정 변경 실패 (백업 설정 화면을 읽지 못함)")
+
+        val accountRow = findEmailNodes(root).firstOrNull()
+        if (accountRow == null) {
+            backToMain()
+            return StepResult(false, "백업 계정 변경 실패 (백업 설정에서 계정 줄을 찾지 못함)")
+        }
+        if (accountRow.text?.toString().equals(goal, ignoreCase = true)) {
+            backToMain()
+            return StepResult(true, "백업 계정 일치")
+        }
+
+        // 계정 선택 창 열기 -> 원하는 계정 누르기
+        if (clickNode(accountRow).not()) {
+            backToMain()
+            return StepResult(false, "백업 계정 변경 실패 (계정 줄을 누르지 못함)")
+        }
+        delay(3_000)
+        root = waitForPhotos(5_000) ?: return StepResult(false, "백업 계정 변경 실패 (계정 선택 창을 읽지 못함)")
+        val choice = findEmailNodes(root).firstOrNull { it.text?.toString().equals(goal, ignoreCase = true) }
+        if (choice == null || clickNode(choice).not()) {
+            backToMain()
+            return StepResult(false, "백업 계정 변경 실패 (선택 창에서 $goal 을 찾지 못함)")
+        }
+        delay(3_000)
+        root = waitForPhotos(5_000) ?: return StepResult(false, "백업 계정 변경 실패 (확인 창을 읽지 못함)")
+
+        // "백업을 이 계정으로 전환하시겠어요?" -> [전환]
+        val confirm = findExactText(root, PhotosUi.TEXT_SWITCH_CONFIRM).firstOrNull()
+        if (confirm != null) {
+            clickNode(confirm)
+            delay(4_000)
+            root = waitForPhotos(5_000) ?: root
+        }
+
+        // 실제로 바뀌었는지 확인
+        var changed = false
+        for (i in 0 until 5) {
+            val shown = findEmailNodes(root).firstOrNull()?.text?.toString()
+            if (shown != null && shown.equals(goal, ignoreCase = true)) {
+                changed = true
+                break
+            }
+            delay(2_000)
+            root = waitForPhotos(3_000) ?: root
+        }
+        backToMain()
+        return if (changed) StepResult(true, "백업 계정도 $goal 로 변경")
+        else StepResult(false, "백업 계정 변경을 눌렀지만 확인 실패")
+    }
+
+    /** 뒤로 가기를 눌러 구글포토 메인 화면(계정 창이 닫힌 상태)으로 돌아간다 */
+    private suspend fun backToMain() {
+        for (i in 0 until 5) {
+            val root = waitForPhotos(2_000) ?: return   // 구글포토 밖으로 나갔으면 멈춤
+            val onMain = findById(root, PhotosUi.ID_ACCOUNT_DISC).isNotEmpty() &&
+                findById(root, PhotosUi.ID_CURRENT_EMAIL).isEmpty()
+            if (onMain) return
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            delay(1_500)
+        }
     }
 
     // ── 점검 ────────────────────────────────────────────────────────
@@ -413,6 +525,14 @@ class PhotosAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** 글자가 정확히 일치하는 요소 찾기 */
+    private fun findExactText(root: AccessibilityNodeInfo, text: String): List<AccessibilityNodeInfo> =
+        findByText(root, text).filter { it.text?.toString()?.trim().equals(text, ignoreCase = true) }
+
+    /** 글자가 이메일 주소인 요소들 (화면에 보이는 순서대로) */
+    private fun findEmailNodes(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> =
+        findByText(root, "@").filter { EMAIL_REGEX.matches(it.text?.toString()?.trim() ?: "") }
+
     /** 계정 창에 보이는 "다른 계정"들의 이메일 */
     private fun otherAccountEmails(root: AccessibilityNodeInfo): List<String> =
         findById(root, PhotosUi.ID_OTHER_ACCOUNT_ROW).mapNotNull { row ->
@@ -424,11 +544,12 @@ class PhotosAccessibilityService : AccessibilityService() {
     /** 계정 창의 "백업" 카드 부제목 (예: "백업 완료") */
     private fun backupCardState(root: AccessibilityNodeInfo): String? {
         val title = findById(root, PhotosUi.ID_CARD_TITLE)
-            .firstOrNull { it.text?.toString() == PhotosUi.TEXT_BACKUP } ?: return null
+            .firstOrNull { it.text?.toString()?.contains(PhotosUi.TEXT_BACKUP) == true } ?: return null
         val card = title.parent ?: return null
-        return card.findAccessibilityNodeInfosByViewId(
+        val subtitle = card.findAccessibilityNodeInfosByViewId(
             PhotosUi.PKG + ":id/" + PhotosUi.ID_CARD_SUBTITLE
-        ).orEmpty().firstOrNull()?.text?.toString()
+        ).orEmpty().firstOrNull()?.text?.toString() ?: ""
+        return (title.text?.toString() ?: "") + " / " + subtitle
     }
 
     /** 요소를 누른다. 자신이 누를 수 없는 요소면 누를 수 있는 부모를 찾아 올라간다 */
