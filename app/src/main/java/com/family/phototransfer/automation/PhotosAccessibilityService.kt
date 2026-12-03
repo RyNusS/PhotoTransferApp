@@ -50,6 +50,8 @@ object PhotosUi {
 
     const val TEXT_BACKUP = "백업"
     const val TEXT_BACKUP_DONE = "백업 완료"
+    /** 프로필 버튼 설명에 이 글자가 있으면 지금 계정은 백업 계정이 아니다 */
+    const val TEXT_BACKUP_OFF = "사용 중지"
     /** 백업 계정 변경 확인 창의 버튼 */
     const val TEXT_SWITCH_CONFIRM = "전환"
 }
@@ -68,7 +70,16 @@ data class DiagnosticReport(
 }
 
 /** 작업 결과 (성공 여부 + 사람이 읽을 설명) */
-data class StepResult(val ok: Boolean, val message: String)
+data class StepResult(
+    val ok: Boolean,
+    val message: String,
+    /** 전환하기 전에 로그인돼 있던 계정 */
+    val observedEmail: String? = null,
+    /** 전환하기 전, 그 계정의 백업이 "백업 완료" 상태였는지 (15초 간격으로 두 번 확인) */
+    val observedBackupDone: Boolean = false,
+    /** 실제로 계정을 바꿨다면 바꾼 계정 */
+    val switchedTo: String? = null
+)
 
 /**
  * 구글포토 화면을 읽고 조작하기 위한 접근성 서비스.
@@ -143,12 +154,16 @@ class PhotosAccessibilityService : AccessibilityService() {
         running.value = true
         scope.launch {
             val wakeLock = wakeScreen()
-            val result = try {
+            obsEmail = null
+            obsDone = false
+            switched = null
+            val raw = try {
                 switchAccount(target, candidates)
             } catch (e: Exception) {
                 Log.e(TAG, "계정 전환 오류", e)
                 StepResult(false, "오류: " + (e.message ?: e.javaClass.simpleName))
             }
+            val result = raw.copy(observedEmail = obsEmail, observedBackupDone = obsDone, switchedTo = switched)
             try {
                 if (wakeLock.isHeld) wakeLock.release()
             } catch (_: Exception) {
@@ -159,11 +174,34 @@ class PhotosAccessibilityService : AccessibilityService() {
         }
     }
 
+    // 한 번의 전환 작업 동안 관찰한 내용 (runAccountSwitch 가 결과에 담아 돌려준다)
+    private var obsEmail: String? = null
+    private var obsDone: Boolean = false
+    private var switched: String? = null
+
+    /**
+     * 지금 로그인된 계정의 백업이 끝났는지 확인한다 (자동 삭제의 안전 조건으로 쓰임).
+     * 잠깐 보이는 옛 표시에 속지 않도록 15초 간격으로 두 번 모두 "백업 완료"여야 하고,
+     * 이 계정이 백업 계정이 아닌 경우("백업 사용 중지")는 완료로 치지 않는다.
+     */
+    private suspend fun observeBackupDone(root: AccessibilityNodeInfo): Boolean {
+        val disc = findById(root, PhotosUi.ID_ACCOUNT_DISC).firstOrNull()?.contentDescription?.toString() ?: ""
+        if (disc.contains(PhotosUi.TEXT_BACKUP_OFF)) return false
+        if (mainBackupText(root) != PhotosUi.TEXT_BACKUP_DONE) return false
+        delay(15_000)
+        val again = waitForPhotos(3_000) ?: return false
+        return mainBackupText(again) == PhotosUi.TEXT_BACKUP_DONE
+    }
+
     private suspend fun switchAccount(target: String?, candidates: List<String>): StepResult {
         var root = openPhotosMain() ?: return StepResult(false, "구글포토 화면을 열지 못함")
 
         val current = currentEmail(root)
             ?: return StepResult(false, "현재 계정을 읽지 못함 (프로필 버튼을 찾지 못함)")
+
+        obsEmail = current
+        obsDone = observeBackupDone(root)
+        root = waitForPhotos(3_000) ?: root
 
         val goal = target
             ?: candidates.firstOrNull { it.equals(current, ignoreCase = true).not() }
@@ -223,6 +261,7 @@ class PhotosAccessibilityService : AccessibilityService() {
         if (now == null || now.equals(goal, ignoreCase = true).not()) {
             return StepResult(false, "전환을 눌렀지만 확인 실패 (현재: ${now ?: "알 수 없음"})")
         }
+        switched = goal
 
         // 4) 백업 계정도 같은 계정으로 맞춘다 (보는 계정과 백업 계정은 따로 설정됨)
         val backup = ensureBackupAccount(goal)

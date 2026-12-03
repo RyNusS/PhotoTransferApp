@@ -114,7 +114,118 @@ fun PhotosAutomationSection() {
             Spacer(Modifier.height(12.dp))
 
             AccountSwitchContent(auto, connected, running)
+
+            if (auto.accountsReady) {
+                Spacer(Modifier.height(16.dp))
+                HorizontalDivider(color = PaTextSecondary.copy(alpha = 0.25f))
+                Spacer(Modifier.height(12.dp))
+                CleanContent(auto)
+            }
         }
+    }
+}
+
+private fun formatSize(bytes: Long): String =
+    if (bytes >= 1024L * 1024 * 1024) String.format(Locale.US, "%.1fGB", bytes / (1024.0 * 1024 * 1024))
+    else String.format(Locale.US, "%.0fMB", bytes / (1024.0 * 1024))
+
+@Composable
+private fun CleanContent(auto: AutomationState) {
+    val context = LocalContext.current
+    var confirm by remember { mutableStateOf(false) }
+
+    Text("자동 삭제 (주 1회)", color = PaTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    Text(
+        "두 계정 모두 \"백업 완료\"가 확인된 시각보다 먼저 받은 사진·동영상만 지웁니다. " +
+            "이 앱이 받은 파일만 지우며, 확인되지 않으면 지우지 않습니다.",
+        color = PaTextSecondary, fontSize = 11.sp
+    )
+    Spacer(Modifier.height(6.dp))
+    Text(
+        "백업 완료 확인 — ${auto.emailAm}: " +
+            (if (auto.doneAmMillis > 0L) formatTime(auto.doneAmMillis) else "아직 없음"),
+        color = PaTextPrimary, fontSize = 12.sp
+    )
+    Text(
+        "백업 완료 확인 — ${auto.emailPm}: " +
+            (if (auto.donePmMillis > 0L) formatTime(auto.donePmMillis) else "아직 없음"),
+        color = PaTextPrimary, fontSize = 12.sp
+    )
+    Text(
+        if (auto.cutoffMillis > 0L) "삭제 기준: ${formatTime(auto.cutoffMillis)} 이전에 받은 파일"
+        else "삭제 기준: 아직 없음 (두 계정이 각각 12시간씩 백업을 마친 뒤부터 가능)",
+        color = PaTextPrimary, fontSize = 12.sp
+    )
+    if (auto.lastDeleteMillis > 0L) {
+        Text("마지막 삭제: ${formatTime(auto.lastDeleteMillis)}", color = PaTextSecondary, fontSize = 11.sp)
+    }
+
+    Spacer(Modifier.height(6.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("주 1회 자동 삭제", color = PaTextPrimary, fontSize = 13.sp)
+            Text(
+                "마지막 삭제 후 7일이 지나면 계정 전환 뒤에 이어서 실행합니다.",
+                color = PaTextSecondary, fontSize = 11.sp
+            )
+        }
+        Switch(
+            checked = auto.deleteEnabled,
+            onCheckedChange = { AccountSwitchScheduler.setDeleteEnabled(context, it) }
+        )
+    }
+
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(
+            onClick = { AccountSwitchScheduler.previewClean(context) },
+            modifier = Modifier.weight(1f),
+            shape = RoundedCornerShape(10.dp)
+        ) {
+            Text("삭제 대상 확인", fontSize = 13.sp)
+        }
+        OutlinedButton(
+            onClick = { confirm = true },
+            enabled = auto.cutoffMillis > 0L && auto.cleaning.not(),
+            modifier = Modifier.weight(1f),
+            shape = RoundedCornerShape(10.dp)
+        ) {
+            Text(if (auto.cleaning) "삭제 중..." else "지금 삭제", fontSize = 13.sp)
+        }
+    }
+    auto.preview?.let { p ->
+        Text(
+            if (p.count == 0) "삭제 대상: 없음"
+            else "삭제 대상: ${p.count}개, ${formatSize(p.bytes)} " +
+                "(${formatTime(p.oldestMillis)} ~ ${formatTime(p.newestMillis)} 에 받은 파일)",
+            color = PaTextPrimary, fontSize = 12.sp,
+            modifier = Modifier.padding(top = 6.dp)
+        )
+    }
+    TextButton(onClick = { AccountSwitchScheduler.runCleanSelfTest(context) }) {
+        Text("삭제 기능 점검 (점검용 파일만 만들었다 지움)", fontSize = 12.sp)
+    }
+
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("지금 삭제할까요?") },
+            text = {
+                Text(
+                    "${formatTime(auto.cutoffMillis)} 이전에 받은 사진·동영상을 이 기기에서 지웁니다. " +
+                        "지운 파일은 되돌릴 수 없습니다. (구글포토에 올라간 사본은 그대로 남습니다)"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = false
+                    AccountSwitchScheduler.cleanNow(context)
+                }) { Text("삭제") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirm = false }) { Text("취소") }
+            }
+        )
     }
 }
 
