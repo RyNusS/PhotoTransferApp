@@ -240,8 +240,26 @@ class PhotosAccessibilityService : AccessibilityService() {
     private fun findById(root: AccessibilityNodeInfo, id: String): List<AccessibilityNodeInfo> =
         root.findAccessibilityNodeInfosByViewId(PhotosUi.PKG + ":id/" + id).orEmpty()
 
-    private fun findByText(root: AccessibilityNodeInfo, text: String): List<AccessibilityNodeInfo> =
-        root.findAccessibilityNodeInfosByText(text).orEmpty()
+    /**
+     * 글자로 요소 찾기. 시스템 제공 검색(findAccessibilityNodeInfosByText)은 구글포토 메인 화면처럼
+     * 새 방식(Compose)으로 그려진 영역의 글자를 찾지 못하므로, 화면 구조를 직접 훑어서 찾는다.
+     */
+    private fun findByText(root: AccessibilityNodeInfo, text: String): List<AccessibilityNodeInfo> {
+        val found = mutableListOf<AccessibilityNodeInfo>()
+        collectByText(root, text, 0, found)
+        return found
+    }
+
+    private fun collectByText(
+        node: AccessibilityNodeInfo?, text: String, depth: Int,
+        out: MutableList<AccessibilityNodeInfo>
+    ) {
+        if (node == null || depth > 60) return
+        if (node.text?.toString()?.contains(text) == true) out += node
+        for (i in 0 until node.childCount) {
+            collectByText(node.getChild(i), text, depth + 1, out)
+        }
+    }
 
     /** 계정 창에 보이는 "다른 계정"들의 이메일 */
     private fun otherAccountEmails(root: AccessibilityNodeInfo): List<String> =
