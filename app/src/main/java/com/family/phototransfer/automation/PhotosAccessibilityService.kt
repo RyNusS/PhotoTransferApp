@@ -185,15 +185,17 @@ class PhotosAccessibilityService : AccessibilityService() {
         root = waitForPhotos(5_000) ?: return StepResult(false, "계정 창을 읽지 못함")
 
         // 2) 원하는 계정 줄 찾기 (목록이 접혀 있으면 펼침)
-        var row = findAccountRow(root, goal)
+        var row = findAccountRowById(root, goal)
         if (row == null) {
             val header = findById(root, PhotosUi.ID_ACCOUNT_HEADER).firstOrNull()
             if (header != null && clickNode(header)) {
                 delay(2_000)
                 root = waitForPhotos(5_000) ?: root
-                row = findAccountRow(root, goal)
+                row = findAccountRowById(root, goal)
             }
         }
+        // ID 가 바뀌었을 때를 대비한 2차 방법: 목록을 펼친 뒤에도 못 찾았을 때만 이메일 글자로 찾는다
+        if (row == null) row = findAccountRowByText(root, goal)
         if (row == null) {
             performGlobalAction(GLOBAL_ACTION_BACK)
             return StepResult(false, "계정 창에서 $goal 을 찾지 못함")
@@ -500,18 +502,23 @@ class PhotosAccessibilityService : AccessibilityService() {
         findByText(root, PhotosUi.TEXT_BACKUP).firstOrNull()?.text?.toString() ?: "알 수 없음"
 
     /** 계정 창에서 원하는 이메일이 적힌 "다른 계정" 줄 */
-    private fun findAccountRow(root: AccessibilityNodeInfo, email: String): AccessibilityNodeInfo? {
-        // 1차: 내부 ID 로 찾기
+    private fun findAccountRowById(root: AccessibilityNodeInfo, email: String): AccessibilityNodeInfo? =
         findById(root, PhotosUi.ID_OTHER_ACCOUNT_ROW).firstOrNull { row ->
             row.findAccessibilityNodeInfosByViewId(
                 PhotosUi.PKG + ":id/" + PhotosUi.ID_OTHER_ACCOUNT_EMAIL
             ).orEmpty().any { it.text?.toString().equals(email, ignoreCase = true) }
-        }?.let { return it }
-        // 2차: ID 가 바뀌었을 때를 대비해 이메일 글자로 찾기 (현재 계정 표시는 제외)
-        return findByText(root, email).firstOrNull {
-            it.viewIdResourceName?.endsWith(PhotosUi.ID_CURRENT_EMAIL) != true
         }
-    }
+
+    /**
+     * 이메일 글자로 계정 줄 찾기 (ID 가 바뀌었을 때의 대비책).
+     * 같은 이메일이 "현재 계정" 표시와 "다른 계정으로 백업 중" 카드에도 나오므로 그 둘은 제외한다.
+     * (제외하지 않으면 백업 카드를 눌러 엉뚱한 화면으로 들어간다)
+     */
+    private fun findAccountRowByText(root: AccessibilityNodeInfo, email: String): AccessibilityNodeInfo? =
+        findExactText(root, email).firstOrNull {
+            val id = it.viewIdResourceName ?: ""
+            id.endsWith(PhotosUi.ID_CURRENT_EMAIL).not() && id.endsWith(PhotosUi.ID_CARD_SUBTITLE).not()
+        }
 
     private fun findById(root: AccessibilityNodeInfo, id: String): List<AccessibilityNodeInfo> =
         root.findAccessibilityNodeInfosByViewId(PhotosUi.PKG + ":id/" + id).orEmpty()
