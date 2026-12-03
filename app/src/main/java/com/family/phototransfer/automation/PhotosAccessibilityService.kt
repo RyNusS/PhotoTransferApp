@@ -455,11 +455,21 @@ class PhotosAccessibilityService : AccessibilityService() {
         delay(3_000)
         root = waitForPhotos(5_000) ?: root
 
-        // 계정 창이 이미 열려 있는 상태로 뜨는 경우에는 닫고 시작
-        if (findById(root, PhotosUi.ID_CURRENT_EMAIL).isNotEmpty()) {
-            performGlobalAction(GLOBAL_ACTION_BACK)
-            delay(2_000)
-            root = waitForPhotos(5_000) ?: root
+        // 계정 창이나 백업 설정 화면이 열린 채로 뜨는 경우(이전 작업이 중간에 끊긴 흔적)에는
+        // 메인 화면이 나올 때까지 뒤로 가기
+        if (findById(root, PhotosUi.ID_ACCOUNT_DISC).isEmpty() ||
+            findById(root, PhotosUi.ID_CURRENT_EMAIL).isNotEmpty()
+        ) {
+            backToMain()
+            delay(1_000)
+            root = waitForPhotos(5_000)
+            if (root == null) {
+                // 뒤로 가기로 구글포토 밖까지 나간 경우 다시 실행
+                startActivity(launch)
+                root = waitForPhotos(20_000) ?: return null
+                delay(3_000)
+                root = waitForPhotos(5_000) ?: root
+            }
         }
         return root
     }

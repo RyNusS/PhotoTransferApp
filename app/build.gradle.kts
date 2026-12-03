@@ -16,7 +16,7 @@ android {
         targetSdk = 35
         // CI 빌드는 실행 번호 + 100 (항상 이전 빌드보다 큼), 로컬 빌드는 8
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.plus(100) ?: 8
-        versionName = "2.6.1"
+        versionName = "2.6.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
