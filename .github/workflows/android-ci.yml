@@ -35,8 +35,12 @@ jobs:
           KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
-            mkdir -p ~/.android
-            echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+            KS="$RUNNER_TEMP/pt-debug.keystore"
+            echo "$KEYSTORE_B64" | base64 -d > "$KS"
+            # app/build.gradle.kts 가 이 경로의 키로 서명한다 (기본 위치에 두면 무시되는 경우가 있었음)
+            echo "PT_KEYSTORE_PATH=$KS" >> "$GITHUB_ENV"
+            # 키 파일이 정상인지 확인. 지문은 APK에도 들어가는 공개 정보
+            keytool -list -keystore "$KS" -storepass android | grep "SHA" || { echo "::error::서명키 파일을 읽을 수 없음"; exit 1; }
             echo "signing key restored"
           else
             echo "::warning::DEBUG_KEYSTORE_B64 secret 없음 - 임시 키로 서명됨 (업데이트 불가)"
@@ -75,6 +79,12 @@ jobs:
 
       - name: Build Debug APK
         run: ./gradlew assembleDebug --stacktrace
+
+      # 빌드마다 서명 지문이 같아야 앱 내 업데이트(덮어쓰기 설치)가 된다
+      - name: Show APK signing fingerprint
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          "${BT}apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep "SHA-256"
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4

@@ -20,6 +20,20 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // CI 에서는 저장소 secret 으로 복원한 고정 키로 서명한다 (PT_KEYSTORE_PATH).
+    // 모든 빌드의 서명이 같아야 앱 내 업데이트(덮어쓰기 설치)가 가능하다.
+    signingConfigs {
+        getByName("debug") {
+            val ksPath = System.getenv("PT_KEYSTORE_PATH")
+            if (ksPath != null && file(ksPath).exists()) {
+                storeFile = file(ksPath)
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
