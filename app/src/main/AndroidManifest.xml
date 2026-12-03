@@ -25,6 +25,11 @@
     <!-- 앱 내 업데이트: 내려받은 새 버전 설치 화면 띄우기 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- 구글포토 실행/화면 읽기 (Android 11+ 패키지 조회 허용) -->
+    <queries>
+        <package android:name="com.google.android.apps.photos" />
+    </queries>
+
     <application
         android:name=".PhotoTransferApp"
         android:allowBackup="true"
@@ -56,6 +61,20 @@
             android:name=".service.TransferForegroundService"
             android:foregroundServiceType="dataSync"
             android:exported="false" />
+
+        <!-- 구글포토 자동화용 접근성 서비스 -->
+        <service
+            android:name=".automation.PhotosAccessibilityService"
+            android:label="@string/photos_a11y_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/photos_accessibility_config" />
+        </service>
 
         <!-- 부팅 시 자동 실행 BroadcastReceiver -->
         <receiver

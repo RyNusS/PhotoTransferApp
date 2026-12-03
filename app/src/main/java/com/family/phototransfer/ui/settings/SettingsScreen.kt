@@ -714,6 +714,9 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
         // ── 전원 안정화 / 재부팅 기록 / 앱 업데이트 ────────────
         item { DeviceCareSection() }
 
+        // ── 구글포토 자동화 (접근성 서비스) ──
+        item { PhotosAutomationSection() }
+
         item { Spacer(Modifier.height(16.dp)) }
 
         // ── 앱 버전 ────────────────────────────────────────────
