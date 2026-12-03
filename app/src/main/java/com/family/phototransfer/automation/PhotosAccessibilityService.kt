@@ -462,8 +462,10 @@ class PhotosAccessibilityService : AccessibilityService() {
         ) {
             backToMain()
             delay(1_000)
-            root = waitForPhotos(5_000)
-            if (root == null) {
+            val after = waitForPhotos(5_000)
+            if (after != null) {
+                root = after
+            } else {
                 // 뒤로 가기로 구글포토 밖까지 나간 경우 다시 실행
                 startActivity(launch)
                 root = waitForPhotos(20_000) ?: return null
