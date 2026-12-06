@@ -157,13 +157,19 @@ class PhotosAccessibilityService : AccessibilityService() {
             obsEmail = null
             obsDone = false
             switched = null
+            obsDetail = ""
             val raw = try {
                 switchAccount(target, candidates)
             } catch (e: Exception) {
                 Log.e(TAG, "계정 전환 오류", e)
                 StepResult(false, "오류: " + (e.message ?: e.javaClass.simpleName))
             }
-            val result = raw.copy(observedEmail = obsEmail, observedBackupDone = obsDone, switchedTo = switched)
+            // 전환 전에 본 백업 상태를 기록 문구에 남긴다 (원격에서 원인을 볼 수 있게)
+            val note = if (obsDetail.isBlank()) "" else " [전환 전 " + (if (obsDone) "백업 완료 확인" else "백업 완료 미확인") + ": " + obsDetail + "]"
+            val result = raw.copy(
+                message = raw.message + note,
+                observedEmail = obsEmail, observedBackupDone = obsDone, switchedTo = switched
+            )
             try {
                 if (wakeLock.isHeld) wakeLock.release()
             } catch (_: Exception) {
@@ -178,6 +184,7 @@ class PhotosAccessibilityService : AccessibilityService() {
     private var obsEmail: String? = null
     private var obsDone: Boolean = false
     private var switched: String? = null
+    private var obsDetail: String = ""
 
     /**
      * 지금 로그인된 계정의 백업이 끝났는지 확인한다 (자동 삭제의 안전 조건으로 쓰임).
@@ -186,11 +193,49 @@ class PhotosAccessibilityService : AccessibilityService() {
      */
     private suspend fun observeBackupDone(root: AccessibilityNodeInfo): Boolean {
         val disc = findById(root, PhotosUi.ID_ACCOUNT_DISC).firstOrNull()?.contentDescription?.toString() ?: ""
-        if (disc.contains(PhotosUi.TEXT_BACKUP_OFF)) return false
-        if (mainBackupText(root) != PhotosUi.TEXT_BACKUP_DONE) return false
+        if (disc.contains(PhotosUi.TEXT_BACKUP_OFF)) {
+            obsDetail = "이 계정은 백업 계정이 아님"
+            return false
+        }
+        // 1) 메인 화면 표시로 확인 (보일 때만. 메인 화면에는 이 표시가 없을 때가 많다)
+        if (mainBackupText(root) == PhotosUi.TEXT_BACKUP_DONE) {
+            delay(15_000)
+            val again = waitForPhotos(3_000)
+            if (again != null && mainBackupText(again) == PhotosUi.TEXT_BACKUP_DONE) {
+                obsDetail = "메인 화면 '백업 완료'"
+                return true
+            }
+        }
+        // 2) 계정 창의 백업 카드로 확인 ("백업 / 백업 완료"). 2026-12-05 부터 메인 화면 표시가
+        //    보이지 않아 백업 완료가 기록되지 않았기 때문에 추가했다.
+        return try {
+            observeBackupCard()
+        } catch (e: Exception) {
+            obsDetail = "백업 카드 확인 중 오류"
+            false
+        } finally {
+            backToMain()
+        }
+    }
+
+    /** 계정 창을 열어 백업 카드가 15초 간격으로 두 번 모두 "백업 / 백업 완료"인지 본다 */
+    private suspend fun observeBackupCard(): Boolean {
+        var root = waitForPhotos(5_000) ?: return false
+        if (findById(root, PhotosUi.ID_CURRENT_EMAIL).isEmpty()) {
+            val discNode = findById(root, PhotosUi.ID_ACCOUNT_DISC).firstOrNull() ?: return false
+            if (clickNode(discNode).not()) return false
+            delay(3_000)
+            root = waitForPhotos(5_000) ?: return false
+        }
+        val want = PhotosUi.TEXT_BACKUP + " / " + PhotosUi.TEXT_BACKUP_DONE
+        val first = backupCardState(root)
+        obsDetail = "백업 카드 '" + (first ?: "못 찾음") + "'"
+        if (first != want) return false
         delay(15_000)
-        val again = waitForPhotos(3_000) ?: return false
-        return mainBackupText(again) == PhotosUi.TEXT_BACKUP_DONE
+        root = waitForPhotos(5_000) ?: return false
+        val second = backupCardState(root)
+        obsDetail = "백업 카드 '" + (second ?: "못 찾음") + "'"
+        return second == want
     }
 
     private suspend fun switchAccount(target: String?, candidates: List<String>): StepResult {
