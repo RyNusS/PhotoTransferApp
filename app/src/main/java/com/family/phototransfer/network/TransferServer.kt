@@ -6,6 +6,8 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import com.family.phototransfer.BuildConfig
+import com.family.phototransfer.automation.AccountSwitchScheduler
 import com.family.phototransfer.util.ReceivePowerSaver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
@@ -138,6 +140,23 @@ class TransferServer(
                         val idx = line.indexOf(':')
                         line.substring(0, idx).trim().lowercase() to line.substring(idx + 1).trim()
                     }
+
+                // 상태 조회 (집 서버의 점검 스크립트가 주기적으로 읽어 감)
+                val requestLine = headerText.lineSequence().firstOrNull() ?: ""
+                if (requestLine.startsWith("GET /status")) {
+                    val json = if (context != null) {
+                        AccountSwitchScheduler.statusJson(context, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+                    } else {
+                        "{\"error\":\"no context\"}"
+                    }
+                    val bytes = json.toByteArray(Charsets.UTF_8)
+                    val head = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n" +
+                        "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+                    socket.outputStream.write(head.toByteArray(Charsets.UTF_8))
+                    socket.outputStream.write(bytes)
+                    socket.outputStream.flush()
+                    return
+                }
 
                 val fileName = headers["x-filename"]               ?: return
                 val fileSize = headers["x-filesize"]?.toLongOrNull() ?: return

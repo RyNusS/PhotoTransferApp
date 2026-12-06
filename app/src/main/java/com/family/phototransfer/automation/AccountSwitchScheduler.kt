@@ -6,12 +6,16 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.os.Environment
+import android.os.StatFs
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -343,6 +347,64 @@ object AccountSwitchScheduler {
 
     private fun formatTime(millis: Long): String =
         SimpleDateFormat("MM/dd HH:mm", Locale.KOREA).format(Date(millis))
+
+    // ── 외부 점검용 상태 ────────────────────────────────────────────
+
+    private val EMAIL_IN_TEXT = Regex("([A-Za-z0-9._%+-]{1,3})[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+)")
+
+    /** 이메일을 앞 3글자만 남기고 가린다 (상태 조회는 터널을 켜면 인터넷에서도 보일 수 있음) */
+    private fun maskEmails(text: String): String =
+        EMAIL_IN_TEXT.replace(text) { m -> m.groupValues[1] + "***@" + m.groupValues[2] }
+
+    /**
+     * 집 서버의 점검 스크립트가 읽어 가는 현재 상태 (JSON).
+     * 비밀 값은 넣지 않고, 계정 이메일은 가려서 넣는다.
+     */
+    fun statusJson(context: Context, versionName: String, versionCode: Int): String {
+        val app = context.applicationContext
+        val p = prefs(app)
+        val now = System.currentTimeMillis()
+        val enabled = p.getBoolean(KEY_ENABLED, false)
+        val am = p.getString(KEY_EMAIL_AM, "") ?: ""
+        val pm = p.getString(KEY_EMAIL_PM, "") ?: ""
+
+        val logs = JSONArray()
+        readLogs(p).take(8).forEach { log ->
+            logs.put(
+                JSONObject()
+                    .put("time", log.timeMillis)
+                    .put("ok", log.ok)
+                    .put("message", maskEmails(log.message))
+            )
+        }
+        val free = try {
+            StatFs(Environment.getExternalStorageDirectory().path).availableBytes
+        } catch (e: Exception) {
+            -1L
+        }
+        return JSONObject()
+            .put("app", "PhotoTransfer")
+            .put("version", versionName)
+            .put("version_code", versionCode)
+            .put("now", now)
+            .put("accessibility_connected", PhotosAccessibilityService.connected.value)
+            .put("automation_running", PhotosAccessibilityService.running.value)
+            .put("accounts_ready", am.isNotBlank() && pm.isNotBlank())
+            .put("switch_enabled", enabled)
+            .put("next_run", if (enabled) currentSlotStart(now) + SLOT_MS else 0L)
+            .put("current_slot", currentSlotStart(now))
+            .put("done_slot", p.getLong(KEY_DONE_SLOT, 0L))
+            .put("account_am", maskEmails(am))
+            .put("account_pm", maskEmails(pm))
+            .put("backup_done_am", if (am.isBlank()) 0L else p.getLong(key(KEY_BACKUP_DONE_PREFIX, am), 0L))
+            .put("backup_done_pm", if (pm.isBlank()) 0L else p.getLong(key(KEY_BACKUP_DONE_PREFIX, pm), 0L))
+            .put("delete_enabled", p.getBoolean(KEY_DELETE_ENABLED, false))
+            .put("delete_cutoff", computeCutoff(p))
+            .put("last_delete", p.getLong(KEY_LAST_DELETE, 0L))
+            .put("free_bytes", free)
+            .put("logs", logs)
+            .toString()
+    }
 
     // ── 기록 ────────────────────────────────────────────────────────
 
